@@ -6,16 +6,19 @@ export const CLASS_ORDER: readonly AgentClass[] = ["needs", "working", "complete
 
 /** Tunables for draft 1; adjust after seeing it. */
 export const RECENT_LIMIT = 5;
-/** The workspaces section never takes more than this share of the panel. */
-export const WORKSPACES_MAX_SHARE = "50%";
+/** The Agents panel sits at the bottom and never takes more than this share of the sidebar. */
+export const AGENTS_MAX_SHARE = "60%";
 /** Separator: share of row width, peak opacity, number of fade steps (odd). */
 export const SEPARATOR_WIDTH = "62%";
 export const SEPARATOR_PEAK = 0.45;
 export const SEPARATOR_STEPS = 9;
 
-/** Agents the panel ignores: Paseo's hidden helpers and closed agents. */
+/**
+ * Agents the panel ignores: Paseo's hidden helpers. "closed" only means the agent's process has
+ * stopped; its tab is still open, so it counts as idle. Archived agents never reach the snapshot.
+ */
 export function isListed(agent: PluginAgentSnapshot): boolean {
-  return !agent.background && agent.status !== "closed";
+  return !agent.background;
 }
 
 export function classify(agent: PluginAgentSnapshot): AgentClass {

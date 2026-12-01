@@ -12,7 +12,7 @@ import {
   SEPARATOR_PEAK,
   SEPARATOR_STEPS,
   SEPARATOR_WIDTH,
-  WORKSPACES_MAX_SHARE,
+  AGENTS_MAX_SHARE,
   ago,
   classify,
   compareDefaultWorkspace,
@@ -49,6 +49,8 @@ const AGENTS_BY_CLASS = {
   orderBy: compareRecent,
   groupBy: (a: PluginAgentSnapshot) => classify(a),
 } as const;
+
+const AGENTS_TOTAL = { where: isListed } as const;
 
 // ---------------------------------------------------------------------------------------------
 // Shared context
@@ -477,6 +479,22 @@ function AgentRowBody({ agent, cls }: { agent: PluginAgentSnapshot; cls: AgentCl
   );
 }
 
+function AgentsHeader() {
+  const { theme } = useCtx();
+  const total = useAgents(AGENTS_TOTAL).length;
+  return (
+    <SectionTitle
+      trailing={
+        <Text style={{ fontSize: 10, lineHeight: 12, color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"] }}>
+          {total || ""}
+        </Text>
+      }
+    >
+      Agents
+    </SectionTitle>
+  );
+}
+
 function AgentsSection() {
   const { theme } = useCtx();
   const groups = useAgents(AGENTS_BY_CLASS) as readonly Group<AgentRef>[];
@@ -577,16 +595,22 @@ export function AgentSidebar({ theme, navigation, active }: PluginSidebarViewPro
     <ViewCtx.Provider value={ctx}>
       <View style={{ flex: 1, minHeight: 0 }}>
         <SectionTitle>Projects</SectionTitle>
-        <ScrollView
-          style={{ flexGrow: 0, flexShrink: 1, maxHeight: WORKSPACES_MAX_SHARE as ViewStyle["maxHeight"] }}
-          contentContainerStyle={{ paddingBottom: 6 }}
-        >
+        <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingBottom: 6 }}>
           <WorkspacesSection />
         </ScrollView>
-        <View style={{ height: 1, backgroundColor: theme.colors.border, marginHorizontal: 8 }} />
-        <ScrollView style={{ flex: 1 }}>
-          <AgentsSection />
-        </ScrollView>
+        <View
+          style={{
+            flexShrink: 0,
+            maxHeight: AGENTS_MAX_SHARE as ViewStyle["maxHeight"],
+            borderTopWidth: 1,
+            borderTopColor: theme.colors.border,
+          }}
+        >
+          <AgentsHeader />
+          <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
+            <AgentsSection />
+          </ScrollView>
+        </View>
       </View>
     </ViewCtx.Provider>
   );
