@@ -85,6 +85,14 @@ export function ago(value: number | string | null, now: number): string {
   return `${Math.round(d / 7)}w`;
 }
 
+/** Local 24-hour clock time "HH:MM" for a timestamp, or "" when missing. */
+export function clock24(value: number | string | null): string {
+  const t = typeof value === "number" ? value : time(value);
+  if (!t) return "";
+  const d = new Date(t);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
 /** Short model label: "claude-opus-5-5" → "opus 5.5", "xyno/glm-4.6" → "glm-4.6". */
 export function shortModel(model: string | null): string {
   if (!model) return "";

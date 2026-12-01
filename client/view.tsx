@@ -17,6 +17,7 @@ import {
   ago,
   assignAvatars,
   classify,
+  clock24,
   compareDefaultWorkspace,
   compareRecent,
   emptyCounts,
@@ -504,19 +505,21 @@ function AgentRow({ agentRef }: { agentRef: AgentRef }) {
   return <AgentLine agent={agent} />;
 }
 
-/** One line: title, harness on the right. The group label on the left carries the status. */
+/** One line: title, harness and 24h local time on the right. The group label on the left carries the status. */
 function AgentLine({ agent }: { agent: PluginAgentSnapshot }) {
   const { theme, navigation, activeAgent } = useCtx();
   const c = theme.colors;
   const active = agent.ref.key === activeAgent;
   const title = `${agent.parentAgentId ? "↳ " : ""}${agent.title?.trim() || "New agent"}`;
   const harness = providerLabel(agent.provider);
+  const when = clock24(lastActivity(agent));
+  const right = when ? `${harness} · ${when}` : harness;
   const projectKey = useWorkspace(agent.workspace, (w) => w.project.key);
   return (
     <Pressable
       onPress={() => navigation.openAgent(agent.ref)}
       accessibilityRole="button"
-      accessibilityLabel={`${title}, ${harness}`}
+      accessibilityLabel={when ? `${title}, ${harness}, ${when}` : `${title}, ${harness}`}
       style={(state) => {
         const hovered = (state as { hovered?: boolean }).hovered;
         return {
@@ -540,8 +543,17 @@ function AgentLine({ agent }: { agent: PluginAgentSnapshot }) {
       <Text numberOfLines={1} style={{ ...AGENT_LINE, flex: 1, color: c.foreground, fontWeight: active ? "600" : "400" }}>
         {title}
       </Text>
-      <Text numberOfLines={1} style={{ ...LINE2, lineHeight: AGENT_LINE.lineHeight, color: c.foregroundMuted, maxWidth: "35%" }}>
-        {harness}
+      <Text
+        numberOfLines={1}
+        style={{
+          ...LINE2,
+          lineHeight: AGENT_LINE.lineHeight,
+          color: c.foregroundMuted,
+          maxWidth: "48%",
+          fontVariant: ["tabular-nums"],
+        }}
+      >
+        {right}
       </Text>
     </Pressable>
   );
@@ -669,7 +681,7 @@ export function AgentSidebar({ theme, navigation, active }: PluginSidebarViewPro
   return (
     <ViewCtx.Provider value={ctx}>
       <View style={{ flex: 1, minHeight: 0 }}>
-        <SectionTitle>Projects</SectionTitle>
+        <SectionTitle>Projects & Workspaces</SectionTitle>
         <ScrollView style={{ flex: 1, minHeight: 0 }} contentContainerStyle={{ paddingBottom: 6 }}>
           <WorkspacesSection />
         </ScrollView>
