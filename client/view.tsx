@@ -113,6 +113,7 @@ function useStoredSet(name: string): [ReadonlySet<string>, (key: string) => void
 
 const LINE1 = { fontSize: 13, lineHeight: 16 } as const;
 const LINE2 = { fontSize: 11, lineHeight: 14 } as const;
+const AGENT_LINE = { fontSize: 12.5, lineHeight: 15 } as const;
 const ICON_COL = 18;
 const PAD_X = 10;
 
@@ -445,37 +446,72 @@ function WorkspacesSection() {
 // ---------------------------------------------------------------------------------------------
 // Agents section
 
-function AgentRow({ agentRef, cls }: { agentRef: AgentRef; cls: AgentClass }) {
+function AgentRow({ agentRef }: { agentRef: AgentRef }) {
   const agent = useAgent(agentRef);
   if (!agent) return null;
-  return <AgentRowBody agent={agent} cls={cls} />;
+  return <AgentLine agent={agent} />;
 }
 
-function AgentRowBody({ agent, cls }: { agent: PluginAgentSnapshot; cls: AgentClass }) {
-  const { theme, now, navigation, activeAgent } = useCtx();
-  const workspace = useWorkspace(agent.workspace);
-  const meta = [
-    workspace?.projectDisplayName,
-    providerLabel(agent.provider),
-    shortModel(agent.model),
-    agent.thinkingOptionId && agent.thinkingOptionId !== "auto" ? agent.thinkingOptionId : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
+/** One line: title, harness on the right. The group label on the left carries the status. */
+function AgentLine({ agent }: { agent: PluginAgentSnapshot }) {
+  const { theme, navigation, activeAgent } = useCtx();
+  const c = theme.colors;
+  const active = agent.ref.key === activeAgent;
+  const title = `${agent.parentAgentId ? "↳ " : ""}${agent.title?.trim() || "New agent"}`;
+  const harness = providerLabel(agent.provider);
   return (
-    <Row
-      active={agent.ref.key === activeAgent}
+    <Pressable
       onPress={() => navigation.openAgent(agent.ref)}
-      indent={agent.parentAgentId ? 12 : 0}
-      lead={<StatusGlyph agent={agent} cls={cls} />}
-      title={`${agent.parentAgentId ? "↳ " : ""}${agent.title?.trim() || "New agent"}`}
-      titleTrailing={
-        <Text style={{ ...LINE2, color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"] }}>
-          {ago(lastActivity(agent), now)}
-        </Text>
-      }
-      meta={meta}
-    />
+      accessibilityRole="button"
+      accessibilityLabel={`${title}, ${harness}`}
+      style={(state) => {
+        const hovered = (state as { hovered?: boolean }).hovered;
+        return {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8,
+          paddingVertical: 1,
+          paddingLeft: PAD_X - 4 + (agent.parentAgentId ? 10 : 0),
+          paddingRight: PAD_X,
+          marginHorizontal: 4,
+          borderRadius: 6,
+          backgroundColor: active ? c.surface2 : hovered || state.pressed ? c.surface1 : "transparent",
+          outlineStyle: "none",
+        } as unknown as ViewStyle;
+      }}
+    >
+      {active ? (
+        <View style={{ position: "absolute", left: 0, top: 4, bottom: 4, width: 2, borderRadius: 1, backgroundColor: c.accent }} />
+      ) : null}
+      <Text numberOfLines={1} style={{ ...AGENT_LINE, flex: 1, color: c.foreground, fontWeight: active ? "600" : "400" }}>
+        {title}
+      </Text>
+      <Text numberOfLines={1} style={{ ...LINE2, lineHeight: AGENT_LINE.lineHeight, color: c.foregroundMuted, maxWidth: "35%" }}>
+        {harness}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** A group of agent lines under a small coloured label. */
+function Group({ label, color, children }: { label: string; color: string; children: ReactNode }) {
+  return (
+    <View style={{ marginTop: 4 }}>
+      <Text
+        style={{
+          paddingHorizontal: PAD_X,
+          paddingBottom: 1,
+          fontSize: 9,
+          lineHeight: 12,
+          letterSpacing: 0.8,
+          fontWeight: "700",
+          color,
+        }}
+      >
+        {label.toUpperCase()}
+      </Text>
+      {children}
+    </View>
   );
 }
 
@@ -497,6 +533,7 @@ function AgentsHeader() {
 
 function AgentsSection() {
   const { theme } = useCtx();
+  const c = theme.colors;
   const groups = useAgents(AGENTS_BY_CLASS) as readonly Group<AgentRef>[];
   const [open, toggle] = useStoredSet("open-sections");
   const byClass = useMemo(() => {
@@ -513,65 +550,43 @@ function AgentsSection() {
   const older = idle.slice(RECENT_LIMIT);
   const idleOpen = open.has("idle");
 
-  const list = (refs: readonly AgentRef[], cls: AgentClass) => (
-    <Rows>{refs.map((r) => <AgentRow key={r.key} agentRef={r} cls={cls} />)}</Rows>
-  );
+  const lines = (refs: readonly AgentRef[]) => refs.map((r) => <AgentRow key={r.key} agentRef={r} />);
 
-  if (!needs.length && !working.length && !complete.length && !idle.length) {
+  if (!idle.length && !needs.length && !working.length && !complete.length) {
     return (
-      <Text style={{ ...LINE2, color: theme.colors.foregroundMuted, paddingHorizontal: PAD_X, paddingTop: 10 }}>
-        No agents yet.
-      </Text>
+      <Text style={{ ...LINE2, color: c.foregroundMuted, paddingHorizontal: PAD_X, paddingTop: 4 }}>No agents yet.</Text>
     );
   }
 
   return (
     <View style={{ paddingBottom: 8 }}>
-      {needs.length ? (
-        <>
-          <SectionTitle>Needs you</SectionTitle>
-          {list(needs, "needs")}
-        </>
-      ) : null}
-      {working.length ? (
-        <>
-          <SectionTitle>Working</SectionTitle>
-          {list(working, "working")}
-        </>
-      ) : null}
-      {complete.length ? (
-        <>
-          <SectionTitle>Complete</SectionTitle>
-          {list(complete, "complete")}
-        </>
-      ) : null}
-      {recent.length ? (
-        <>
-          <SectionTitle>Recent</SectionTitle>
-          {list(recent, "idle")}
-        </>
-      ) : null}
+      {needs.length ? <Group label="Needs you" color={c.statusWarning}>{lines(needs)}</Group> : null}
+      {working.length ? <Group label="Working" color={c.accent}>{lines(working)}</Group> : null}
+      {complete.length ? <Group label="Complete" color={c.statusSuccess}>{lines(complete)}</Group> : null}
+      {recent.length ? <Group label="Recent" color={c.foregroundMuted}>{lines(recent)}</Group> : null}
       {idle.length ? (
-        <View style={{ marginTop: 6 }}>
-          <Row
-            active={false}
-            onPress={() => toggle("idle")}
-            lead={
-              <View style={{ width: 14, alignItems: "center" }}>
-                <Dot cls="idle" size={9} />
-              </View>
-            }
-            title={`${idle.length} idle`}
-            titleTrailing={
-              older.length ? (
-                <Icon name={idleOpen ? "ChevronDown" : "ChevronRight"} size={13} color={theme.colors.foregroundMuted} />
-              ) : undefined
-            }
-            accessibilityLabel={`${idle.length} idle agents`}
-          />
-          {idleOpen && older.length ? list(older, "idle") : null}
-        </View>
+        <Pressable
+          onPress={() => (older.length ? toggle("idle") : undefined)}
+          disabled={!older.length}
+          style={{
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 6,
+            marginTop: 5,
+            paddingVertical: 1,
+            paddingLeft: PAD_X + 2,
+            paddingRight: PAD_X,
+            outlineStyle: "none",
+          } as unknown as ViewStyle}
+        >
+          <Dot cls="idle" size={8} />
+          <Text style={{ ...LINE2, flex: 1, color: c.foregroundMuted }}>{`${idle.length} idle`}</Text>
+          {older.length ? (
+            <Icon name={idleOpen ? "ChevronDown" : "ChevronRight"} size={12} color={c.foregroundMuted} />
+          ) : null}
+        </Pressable>
       ) : null}
+      {idleOpen && older.length ? <Group label="Idle" color={c.foregroundMuted}>{lines(older)}</Group> : null}
     </View>
   );
 }
