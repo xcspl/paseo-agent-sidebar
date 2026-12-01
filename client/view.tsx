@@ -13,7 +13,9 @@ import {
   SEPARATOR_STEPS,
   SEPARATOR_WIDTH,
   AGENTS_MAX_SHARE,
+  type Avatar,
   ago,
+  assignAvatars,
   classify,
   compareDefaultWorkspace,
   compareRecent,
@@ -52,6 +54,11 @@ const AGENTS_BY_CLASS = {
 
 const AGENTS_TOTAL = { where: isListed } as const;
 
+/** Every project as a group whose title is its name: a way to read names in one query. */
+const PROJECT_NAMES = {
+  groupBy: (p: { ref: ProjectRef; displayName: string }) => ({ key: p.ref.key, title: p.displayName }),
+} as const;
+
 // ---------------------------------------------------------------------------------------------
 // Shared context
 
@@ -60,6 +67,7 @@ interface Ctx {
   now: number;
   activeWorkspace: string | null;
   activeAgent: string | null;
+  avatars: ReadonlyMap<string, Avatar>;
   navigation: PluginSidebarViewProps["navigation"];
 }
 const ViewCtx = createContext<Ctx | null>(null);
@@ -115,6 +123,8 @@ const LINE1 = { fontSize: 13, lineHeight: 16 } as const;
 const LINE2 = { fontSize: 11, lineHeight: 14 } as const;
 const AGENT_LINE = { fontSize: 12.5, lineHeight: 15 } as const;
 const ICON_COL = 18;
+const AVATAR_ROW = 24;
+const AVATAR_AGENT = 15;
 const PAD_X = 10;
 
 function FadeLine() {
@@ -161,6 +171,37 @@ function Dot({ cls, size = 7 }: { cls: AgentClass; size?: number }) {
   }
   const color = cls === "needs" ? c.statusWarning : cls === "working" ? c.accent : c.statusSuccess;
   return <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color }} />;
+}
+
+function ProjectAvatar({ projectKey, size }: { projectKey: string | null | undefined; size: number }) {
+  const { avatars, theme } = useCtx();
+  const avatar = projectKey ? avatars.get(projectKey) : undefined;
+  const initials = avatar?.initials ?? "";
+  const font = size * (initials.length <= 1 ? 0.52 : initials.length === 2 ? 0.42 : 0.34);
+  return (
+    <View
+      style={{
+        width: size,
+        height: size,
+        borderRadius: size / 2,
+        backgroundColor: avatar?.color ?? theme.colors.surface2,
+        alignItems: "center",
+        justifyContent: "center",
+      }}
+    >
+      <Text
+        style={{
+          color: "#ffffff",
+          fontSize: font,
+          lineHeight: Math.ceil(font * 1.15),
+          fontWeight: "700",
+          letterSpacing: initials.length > 1 ? -0.2 : 0,
+        }}
+      >
+        {initials}
+      </Text>
+    </View>
+  );
 }
 
 function Counters({ counts }: { counts: Counts }) {
@@ -212,6 +253,7 @@ function Row({
   onPress,
   indent = 0,
   lead,
+  leadWidth,
   title,
   titleTrailing,
   meta,
@@ -221,6 +263,8 @@ function Row({
   onPress(): void;
   indent?: number;
   lead: ReactNode;
+  /** Lead spans both lines, centred (avatars), instead of sitting on line 1 (icons). */
+  leadWidth?: number;
   title: string;
   titleTrailing?: ReactNode;
   meta?: ReactNode;
@@ -237,7 +281,7 @@ function Row({
         const hovered = (state as { hovered?: boolean }).hovered;
         return {
           flexDirection: "row",
-          alignItems: "flex-start",
+          alignItems: leadWidth ? "center" : "flex-start",
           paddingVertical: 4,
           paddingLeft: PAD_X + indent,
           paddingRight: PAD_X,
@@ -252,7 +296,11 @@ function Row({
       {active ? (
         <View style={{ position: "absolute", left: 0, top: 6, bottom: 6, width: 2, borderRadius: 1, backgroundColor: c.accent }} />
       ) : null}
-      <View style={{ width: ICON_COL, height: LINE1.lineHeight, justifyContent: "center" }}>{lead}</View>
+      {leadWidth ? (
+        <View style={{ width: leadWidth, justifyContent: "center" }}>{lead}</View>
+      ) : (
+        <View style={{ width: ICON_COL, height: LINE1.lineHeight, justifyContent: "center" }}>{lead}</View>
+      )}
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
           <Text numberOfLines={1} style={{ ...LINE1, flex: 1, color: c.foreground, fontWeight: active ? "600" : "500" }}>
@@ -346,21 +394,25 @@ function ProjectRow({
   if (!project) return null;
   const many = workspaces.length > 1;
   const containsActive = workspaces.some((w) => w.key === activeWorkspace);
-  const lead = many ? (
-    <Pressable onPress={onToggle} hitSlop={6} accessibilityLabel={expanded ? "Collapse" : "Expand"}>
+  const chevron = many ? (
+    <Pressable onPress={onToggle} hitSlop={8} accessibilityLabel={expanded ? "Collapse" : "Expand"}>
       <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={13} color={theme.colors.foregroundMuted} />
     </Pressable>
-  ) : (
-    <Icon name="Folder" size={13} color={theme.colors.foregroundMuted} />
-  );
+  ) : null;
   return (
     <View>
       <Row
         active={containsActive && (!expanded || !many)}
         onPress={() => (first ? navigation.openWorkspace(first) : navigation.openProject(projectRef))}
-        lead={lead}
+        lead={<ProjectAvatar projectKey={projectRef.key} size={AVATAR_ROW} />}
+        leadWidth={AVATAR_ROW + 8}
         title={project.displayName}
-        titleTrailing={<Counters counts={totals} />}
+        titleTrailing={
+          <>
+            <Counters counts={totals} />
+            {chevron}
+          </>
+        }
         meta={
           first ? (
             <FirstWorkspaceMeta workspaceRef={first} extra={many ? workspaces.length - 1 : 0} />
@@ -459,6 +511,7 @@ function AgentLine({ agent }: { agent: PluginAgentSnapshot }) {
   const active = agent.ref.key === activeAgent;
   const title = `${agent.parentAgentId ? "↳ " : ""}${agent.title?.trim() || "New agent"}`;
   const harness = providerLabel(agent.provider);
+  const projectKey = useWorkspace(agent.workspace, (w) => w.project.key);
   return (
     <Pressable
       onPress={() => navigation.openAgent(agent.ref)}
@@ -469,7 +522,7 @@ function AgentLine({ agent }: { agent: PluginAgentSnapshot }) {
         return {
           flexDirection: "row",
           alignItems: "center",
-          gap: 8,
+          gap: 6,
           paddingVertical: 1,
           paddingLeft: PAD_X - 4 + (agent.parentAgentId ? 10 : 0),
           paddingRight: PAD_X,
@@ -483,6 +536,7 @@ function AgentLine({ agent }: { agent: PluginAgentSnapshot }) {
       {active ? (
         <View style={{ position: "absolute", left: 0, top: 4, bottom: 4, width: 2, borderRadius: 1, backgroundColor: c.accent }} />
       ) : null}
+      <ProjectAvatar projectKey={projectKey} size={AVATAR_AGENT} />
       <Text numberOfLines={1} style={{ ...AGENT_LINE, flex: 1, color: c.foreground, fontWeight: active ? "600" : "400" }}>
         {title}
       </Text>
@@ -596,6 +650,11 @@ function AgentsSection() {
 
 export function AgentSidebar({ theme, navigation, active }: PluginSidebarViewProps) {
   const now = useNow(30_000);
+  const projectNames = useProjects(PROJECT_NAMES) as readonly Group<ProjectRef>[];
+  const avatars = useMemo(
+    () => assignAvatars(projectNames.map((g) => ({ key: g.key, name: g.title ?? "" }))),
+    [projectNames],
+  );
   const ctx = useMemo<Ctx>(
     () => ({
       theme,
@@ -603,8 +662,9 @@ export function AgentSidebar({ theme, navigation, active }: PluginSidebarViewPro
       navigation,
       activeWorkspace: active.workspace?.key ?? null,
       activeAgent: active.agent?.key ?? null,
+      avatars,
     }),
-    [theme, now, navigation, active.workspace?.key, active.agent?.key],
+    [theme, now, navigation, active.workspace?.key, active.agent?.key, avatars],
   );
   return (
     <ViewCtx.Provider value={ctx}>
