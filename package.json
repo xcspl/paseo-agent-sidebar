@@ -1,0 +1,32 @@
+{
+  "name": "paseo-agent-sidebar",
+  "private": true,
+  "version": "0.1.0",
+  "files": [
+    "LICENSE",
+    "OVERVIEW.*.md",
+    "OVERVIEW.md",
+    "README.md",
+    "client/",
+    "index.client.ts",
+    "index.client.tsx",
+    "index.server.ts",
+    "index.server.tsx",
+    "paseo-plugin.json",
+    "server/",
+    "shared/"
+  ],
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@getpaseo/plugin": "0.18.2",
+    "@types/node": "^22.20.7",
+    "@types/react": "~19.2.0",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "^5.9.3"
+  },
+  "description": "A sidebar view: one row per project with agent counts, and an Agents panel below (needs you, working, complete, recent, idle)",
+  "license": "MIT"
+}
