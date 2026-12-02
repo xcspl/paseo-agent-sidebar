@@ -1,6 +1,6 @@
 # Agent Sidebar for Paseo
 
-A [Paseo](https://paseo.sh) sidebar view plugin: one row per project with per-status agent counts, plus a live Agents panel anchored at the bottom.
+A Herdr-style [Paseo](https://paseo.sh) sidebar view plugin: one row per project with per-status agent counts, plus a live Agents panel anchored at the bottom.
 
 Paseo's default sidebar lists workspaces and agents together in one tree. Agent Sidebar splits them into two focused sections so you can scan every project at a glance and jump straight to agents that need attention, are working, or just finished.
 
