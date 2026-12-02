@@ -1,9 +1,10 @@
-import type { AgentRef, Group, PluginSidebarViewProps, ProjectRef, WorkspaceRef } from "@getpaseo/plugin/client";
-import { useAgent, useAgents, useProject, useProjects, useWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
+import type { AgentRef, Group, PluginPaseoApi, PluginSidebarViewProps, ProjectRef, WorkspaceRef } from "@getpaseo/plugin/client";
+import { useAgent, useAgents, useProject, useProjects, useRpc, useWorkspace, useWorkspaces } from "@getpaseo/plugin/client";
 import type { PluginAgentSnapshot, PluginTheme, PluginWorkspaceSnapshot } from "@getpaseo/plugin";
-import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { Icon, Modal, ScrollView, useToast } from "@getpaseo/plugin/client/ui";
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View, type ViewStyle } from "react-native";
+import { deleteProjectRpc } from "../shared/projects";
 import {
   type AgentClass,
   type Counts,
@@ -63,12 +64,19 @@ const PROJECT_NAMES = {
 // ---------------------------------------------------------------------------------------------
 // Shared context
 
+type CloseTarget =
+  | { kind: "workspace"; ref: WorkspaceRef; label: string; isWorktree: boolean }
+  | { kind: "project"; projectId: string; label: string };
+
 interface Ctx {
   theme: PluginTheme;
   now: number;
   activeWorkspace: string | null;
   activeAgent: string | null;
   avatars: ReadonlyMap<string, Avatar>;
+  projectNames: ReadonlyMap<string, string>;
+  setHoverHint(text: string | null): void;
+  requestClose(target: CloseTarget): void;
   navigation: PluginSidebarViewProps["navigation"];
 }
 const ViewCtx = createContext<Ctx | null>(null);
@@ -138,7 +146,7 @@ function FadeLine() {
     });
   }, []);
   return (
-    <View style={{ height: 7, justifyContent: "center", alignItems: "center" }} pointerEvents="none">
+    <View style={{ height: 3, justifyContent: "center", alignItems: "center" }} pointerEvents="none">
       <View style={{ width: SEPARATOR_WIDTH as ViewStyle["width"], height: 1, flexDirection: "row" }}>
         {steps.map((opacity, i) => (
           <View key={i} style={{ flex: 1, backgroundColor: theme.colors.foregroundMuted, opacity }} />
@@ -205,16 +213,46 @@ function ProjectAvatar({ projectKey, size }: { projectKey: string | null | undef
   );
 }
 
-function Counters({ counts }: { counts: Counts }) {
-  const { theme } = useCtx();
+const CLASS_LABEL: Record<AgentClass, string> = {
+  needs: "needs you",
+  working: "running",
+  complete: "complete",
+  idle: "idle",
+};
+
+function countsSummary(counts: Counts): string {
+  return CLASS_ORDER.filter((cls) => counts[cls] > 0)
+    .map((cls) => `${counts[cls]} ${CLASS_LABEL[cls]}`)
+    .join(" · ");
+}
+
+function Counters({ counts, fallbackHint }: { counts: Counts; fallbackHint?: string }) {
+  const { theme, setHoverHint } = useCtx();
+  const visible = CLASS_ORDER.filter((cls) => counts[cls] > 0);
+  if (!visible.length) return null;
+  const summary = countsSummary(counts);
   return (
     <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-      {CLASS_ORDER.filter((cls) => counts[cls] > 0).map((cls) => (
-        <View key={cls} style={{ flexDirection: "row", alignItems: "center", gap: 3 }}>
-          <Dot cls={cls} />
-          <Text style={{ ...LINE2, color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"] }}>{counts[cls]}</Text>
-        </View>
-      ))}
+      {visible.map((cls) => {
+        const text = `${counts[cls]} ${CLASS_LABEL[cls]}`;
+        const hint = visible.length > 1 ? `${text} (${summary})` : text;
+        const webProps = { title: hint } as Record<string, unknown>;
+        return (
+          <Pressable
+            key={cls}
+            onHoverIn={() => setHoverHint(hint)}
+            onHoverOut={() => setHoverHint(fallbackHint ?? null)}
+            accessibilityLabel={text}
+            {...webProps}
+            style={{ flexDirection: "row", alignItems: "center", gap: 3, outlineStyle: "none" } as unknown as ViewStyle}
+          >
+            <Dot cls={cls} />
+            <Text style={{ ...LINE2, color: theme.colors.foregroundMuted, fontVariant: ["tabular-nums"] }}>
+              {counts[cls]}
+            </Text>
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
@@ -258,6 +296,7 @@ function Row({
   title,
   titleTrailing,
   meta,
+  hoverText,
   accessibilityLabel,
 }: {
   active: boolean;
@@ -269,15 +308,24 @@ function Row({
   title: string;
   titleTrailing?: ReactNode;
   meta?: ReactNode;
+  hoverText?: string;
   accessibilityLabel?: string;
 }) {
-  const { theme } = useCtx();
+  const { theme, setHoverHint } = useCtx();
   const c = theme.colors;
+  const webProps = hoverText ? ({ title: hoverText } as Record<string, unknown>) : {};
   return (
     <Pressable
       onPress={onPress}
+      onHoverIn={() => {
+        if (hoverText) setHoverHint(hoverText);
+      }}
+      onHoverOut={() => {
+        if (hoverText) setHoverHint(null);
+      }}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel ?? title}
+      {...webProps}
       style={(state) => {
         const hovered = (state as { hovered?: boolean }).hovered;
         return {
@@ -368,6 +416,59 @@ function WorkspaceMeta({ workspace, withName = true }: { workspace: PluginWorksp
   );
 }
 
+function CloseIconButton({ hint, onPress }: { hint: string; onPress(): void }) {
+  const { theme, setHoverHint } = useCtx();
+  const webProps = { title: hint } as Record<string, unknown>;
+  return (
+    <Pressable
+      onPress={onPress}
+      onHoverIn={() => setHoverHint(hint)}
+      onHoverOut={() => setHoverHint(null)}
+      hitSlop={4}
+      accessibilityRole="button"
+      accessibilityLabel={hint}
+      {...webProps}
+      style={(state) => {
+        const hovered = (state as { hovered?: boolean }).hovered;
+        return {
+          width: 20,
+          height: 20,
+          borderRadius: 4,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: hovered || state.pressed ? theme.colors.surface2 : "transparent",
+          outlineStyle: "none",
+        } as unknown as ViewStyle;
+      }}
+    >
+      <Icon name="X" size={13} color={theme.colors.foregroundMuted} />
+    </Pressable>
+  );
+}
+
+function CloseWorkspaceButton({ workspaceRef }: { workspaceRef: WorkspaceRef }) {
+  const { requestClose } = useCtx();
+  const workspace = useWorkspace(workspaceRef);
+  if (!workspace) return null;
+  const label = workspaceLabel(workspace);
+  return (
+    <CloseIconButton
+      hint={`Close workspace · ${label}`}
+      onPress={() => requestClose({ kind: "workspace", ref: workspaceRef, label, isWorktree: workspace.kind === "worktree" })}
+    />
+  );
+}
+
+function CloseProjectButton({ projectRef, label }: { projectRef: ProjectRef; label: string }) {
+  const { requestClose } = useCtx();
+  return (
+    <CloseIconButton
+      hint={`Close project · ${label}`}
+      onPress={() => requestClose({ kind: "project", projectId: projectRef.id, label })}
+    />
+  );
+}
+
 function ProjectRow({
   projectRef,
   workspaces,
@@ -396,10 +497,28 @@ function ProjectRow({
   const many = workspaces.length > 1;
   const containsActive = workspaces.some((w) => w.key === activeWorkspace);
   const chevron = many ? (
-    <Pressable onPress={onToggle} hitSlop={8} accessibilityLabel={expanded ? "Collapse" : "Expand"}>
-      <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={13} color={theme.colors.foregroundMuted} />
+    <Pressable
+      onPress={onToggle}
+      hitSlop={6}
+      accessibilityLabel={expanded ? "Collapse" : "Expand"}
+      style={(state) => {
+        const hovered = (state as { hovered?: boolean }).hovered;
+        return {
+          width: 24,
+          height: 24,
+          borderRadius: 4,
+          alignItems: "center",
+          justifyContent: "center",
+          backgroundColor: hovered || state.pressed ? theme.colors.surface2 : "transparent",
+          outlineStyle: "none",
+        } as unknown as ViewStyle;
+      }}
+    >
+      <Icon name={expanded ? "ChevronDown" : "ChevronRight"} size={17} color={theme.colors.foregroundMuted} />
     </Pressable>
   ) : null;
+  const projectSummary = countsSummary(totals);
+  const projectHint = `${project.displayName} · ${projectSummary || "no active agent tabs"}`;
   return (
     <View>
       <Row
@@ -408,9 +527,11 @@ function ProjectRow({
         lead={<ProjectAvatar projectKey={projectRef.key} size={AVATAR_ROW} />}
         leadWidth={AVATAR_ROW + 8}
         title={project.displayName}
+        hoverText={projectHint}
         titleTrailing={
           <>
-            <Counters counts={totals} />
+            <Counters counts={totals} fallbackHint={projectHint} />
+            <CloseProjectButton projectRef={projectRef} label={project.displayName} />
             {chevron}
           </>
         }
@@ -444,14 +565,23 @@ function WorkspaceRow({ workspaceRef, counts }: { workspaceRef: WorkspaceRef; co
   const { theme, navigation, activeWorkspace } = useCtx();
   const workspace = useWorkspace(workspaceRef);
   if (!workspace) return null;
+  const label = workspaceLabel(workspace);
+  const summary = countsSummary(counts);
+  const hint = `${label} · ${summary || "no active agent tabs"}`;
   return (
     <Row
       active={workspaceRef.key === activeWorkspace}
       onPress={() => navigation.openWorkspace(workspaceRef)}
       indent={14}
       lead={<Icon name={workspace.kind === "worktree" ? "GitBranch" : "FolderOpen"} size={12} color={theme.colors.foregroundMuted} />}
-      title={workspaceLabel(workspace)}
-      titleTrailing={<Counters counts={counts} />}
+      title={label}
+      hoverText={hint}
+      titleTrailing={
+        <>
+          <Counters counts={counts} fallbackHint={hint} />
+          <CloseWorkspaceButton workspaceRef={workspaceRef} />
+        </>
+      }
       meta={<WorkspaceMeta workspace={workspace} withName={false} />}
     />
   );
@@ -507,7 +637,7 @@ function AgentRow({ agentRef }: { agentRef: AgentRef }) {
 
 /** One line: title, harness and 24h local time on the right. The group label on the left carries the status. */
 function AgentLine({ agent }: { agent: PluginAgentSnapshot }) {
-  const { theme, navigation, activeAgent } = useCtx();
+  const { theme, navigation, activeAgent, projectNames, setHoverHint } = useCtx();
   const c = theme.colors;
   const active = agent.ref.key === activeAgent;
   const title = `${agent.parentAgentId ? "↳ " : ""}${agent.title?.trim() || "New agent"}`;
@@ -515,11 +645,17 @@ function AgentLine({ agent }: { agent: PluginAgentSnapshot }) {
   const when = clock24(lastActivity(agent));
   const right = when ? `${harness} · ${when}` : harness;
   const projectKey = useWorkspace(agent.workspace, (w) => w.project.key);
+  const projectName = projectKey ? projectNames.get(projectKey) ?? "" : "";
+  const hint = projectName ? `${projectName} · ${title}` : title;
+  const webTooltipProps = { title: projectName ? `${projectName} — ${title} (${right})` : `${title} (${right})` } as Record<string, unknown>;
   return (
     <Pressable
       onPress={() => navigation.openAgent(agent.ref)}
+      onHoverIn={() => setHoverHint(hint)}
+      onHoverOut={() => setHoverHint(null)}
       accessibilityRole="button"
       accessibilityLabel={when ? `${title}, ${harness}, ${when}` : `${title}, ${harness}`}
+      {...webTooltipProps}
       style={(state) => {
         const hovered = (state as { hovered?: boolean }).hovered;
         return {
@@ -660,13 +796,56 @@ function AgentsSection() {
 // ---------------------------------------------------------------------------------------------
 // The view
 
-export function AgentSidebar({ theme, navigation, active }: PluginSidebarViewProps) {
+export function AgentSidebar({ theme, navigation, active, paseo }: PluginSidebarViewProps & { paseo: PluginPaseoApi }) {
   const now = useNow(30_000);
-  const projectNames = useProjects(PROJECT_NAMES) as readonly Group<ProjectRef>[];
-  const avatars = useMemo(
-    () => assignAvatars(projectNames.map((g) => ({ key: g.key, name: g.title ?? "" }))),
-    [projectNames],
+  const toast = useToast();
+  const deleteProject = useRpc(deleteProjectRpc);
+  const [hoverHint, setHoverHint] = useState<string | null>(null);
+  const [closing, setClosing] = useState<CloseTarget | null>(null);
+  const [closeError, setCloseError] = useState<string | null>(null);
+  const [archiving, setArchiving] = useState(false);
+  const projectGroups = useProjects(PROJECT_NAMES) as readonly Group<ProjectRef>[];
+  const projectNames = useMemo(
+    () => new Map(projectGroups.map((g) => [g.key, g.title ?? ""])),
+    [projectGroups],
   );
+  const avatars = useMemo(
+    () => assignAvatars(projectGroups.map((g) => ({ key: g.key, name: g.title ?? "" }))),
+    [projectGroups],
+  );
+  const requestClose = useCallback((target: CloseTarget) => {
+    setCloseError(null);
+    setClosing(target);
+  }, []);
+  const confirmClose = useCallback(async () => {
+    if (!closing || archiving) return;
+    setArchiving(true);
+    setCloseError(null);
+    try {
+      if (closing.kind === "workspace") {
+        await paseo.workspaces.ref(closing.ref).archive();
+        setClosing(null);
+      } else {
+        const res = await deleteProject({ projectId: closing.projectId });
+        if (res.ok) {
+          setClosing(null);
+        } else {
+          setCloseError(res.error || "Could not close project");
+        }
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (closing.kind === "project" && /not found|unknown|unavailable|handler|rpc/i.test(msg)) {
+        setCloseError("Restart Paseo (or reload the plugin) to enable Close project.");
+      } else {
+        const clean = msg.split("\n")[0] || "Could not close";
+        setCloseError(clean);
+        toast.error(clean);
+      }
+    } finally {
+      setArchiving(false);
+    }
+  }, [closing, archiving, paseo, deleteProject, toast]);
   const ctx = useMemo<Ctx>(
     () => ({
       theme,
@@ -675,8 +854,11 @@ export function AgentSidebar({ theme, navigation, active }: PluginSidebarViewPro
       activeWorkspace: active.workspace?.key ?? null,
       activeAgent: active.agent?.key ?? null,
       avatars,
+      projectNames,
+      setHoverHint,
+      requestClose,
     }),
-    [theme, now, navigation, active.workspace?.key, active.agent?.key, avatars],
+    [theme, now, navigation, active.workspace?.key, active.agent?.key, avatars, projectNames, requestClose],
   );
   return (
     <ViewCtx.Provider value={ctx}>
@@ -698,6 +880,104 @@ export function AgentSidebar({ theme, navigation, active }: PluginSidebarViewPro
             <AgentsSection />
           </ScrollView>
         </View>
+        {hoverHint ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              left: 8,
+              right: 8,
+              bottom: 6,
+              zIndex: 9999,
+              elevation: 8,
+              borderRadius: 6,
+              borderWidth: 1,
+              borderColor: theme.colors.border,
+              backgroundColor: theme.colors.surface2,
+              paddingHorizontal: 8,
+              paddingVertical: 5,
+            }}
+          >
+            <Text numberOfLines={2} style={{ fontSize: 11, lineHeight: 15, color: theme.colors.foreground }}>
+              {hoverHint}
+            </Text>
+          </View>
+        ) : null}
+        <Modal
+          open={Boolean(closing)}
+          onOpenChange={(open) => {
+            if (!open && !archiving) {
+              setClosing(null);
+              setCloseError(null);
+            }
+          }}
+          title={closing?.kind === "project" ? "Close project" : "Close workspace"}
+          icon={<Icon name="Archive" size={16} color={theme.colors.foreground} />}
+        >
+          <Modal.Content>
+            {closing ? (
+              <View style={{ gap: 14 }}>
+                <Text style={{ fontSize: 13, lineHeight: 18, color: theme.colors.foreground }}>
+                  {closing.kind === "project"
+                    ? `Close "${closing.label}"? Active workspaces will be archived and the project removed from Paseo (files on disk are not deleted).\n(hint: might need a Paseo restart)`
+                    : closing.isWorktree
+                      ? `Close and archive "${closing.label}"? This will remove its git worktree.`
+                      : `Close and archive "${closing.label}"?`}
+                </Text>
+                {closeError ? (
+                  <View
+                    style={{
+                      borderRadius: 6,
+                      borderWidth: 1,
+                      borderColor: theme.colors.statusWarning,
+                      backgroundColor: theme.colors.surface1,
+                      paddingHorizontal: 10,
+                      paddingVertical: 8,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, lineHeight: 16, color: theme.colors.foreground }}>{closeError}</Text>
+                  </View>
+                ) : null}
+                <View style={{ flexDirection: "row", justifyContent: "flex-end", gap: 8 }}>
+                  <Pressable
+                    disabled={archiving}
+                    onPress={() => {
+                      setClosing(null);
+                      setCloseError(null);
+                    }}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 6,
+                      borderWidth: 1,
+                      borderColor: theme.colors.border,
+                      backgroundColor: theme.colors.surface1,
+                      outlineStyle: "none",
+                    } as unknown as ViewStyle}
+                  >
+                    <Text style={{ fontSize: 12, color: theme.colors.foreground }}>Cancel</Text>
+                  </Pressable>
+                  <Pressable
+                    disabled={archiving}
+                    onPress={() => void confirmClose()}
+                    style={{
+                      paddingHorizontal: 12,
+                      paddingVertical: 6,
+                      borderRadius: 6,
+                      backgroundColor: theme.colors.statusDanger,
+                      opacity: archiving ? 0.6 : 1,
+                      outlineStyle: "none",
+                    } as unknown as ViewStyle}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: "600", color: "#ffffff" }}>
+                      {archiving ? "Closing…" : closing.kind === "project" ? "Close project" : "Close workspace"}
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+            ) : null}
+          </Modal.Content>
+        </Modal>
       </View>
     </ViewCtx.Provider>
   );
