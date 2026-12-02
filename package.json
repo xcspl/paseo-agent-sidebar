@@ -1,12 +1,13 @@
 {
   "name": "paseo-agent-sidebar",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "files": [
     "LICENSE",
     "OVERVIEW.*.md",
     "OVERVIEW.md",
     "README.md",
+    "assets/",
     "client/",
     "index.client.ts",
     "index.client.tsx",
